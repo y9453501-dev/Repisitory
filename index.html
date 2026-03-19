@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, orientation=landscape">
+    <title>Pro FPS Düzenlenmiş</title>
+    <style>
+        :root { --p: #2196F3; --d: #ff1744; }
+        /* WebView ve tam ekran için kritik ayarlar */
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; touch-action: none; user-select: none; }
+        body { margin: 0; overflow: hidden; background: #fff; font-family: 'Segoe UI', sans-serif; height: 100vh; width: 100vw; }
+        
+        #hud { position: absolute; width: 100%; height: 100%; z-index: 10; pointer-events: none; }
+        #hud * { pointer-events: auto; }
+
+        /* Üst Panel: Dil ve Tam Ekran */
+        #top-btns { position: absolute; top: 15px; right: 15px; display: flex; gap: 10px; }
+        .circ-btn { width: 50px; height: 50px; background: rgba(255,255,255,0.9); border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 10px rgba(0,0,0,0.3); cursor: pointer; border: 2px solid #ddd; }
+        
+        /* Yuvarlak Silah Seçimi */
+        #weapon-select { position: absolute; top: 15px; left: 15px; width: 65px; height: 65px; background: rgba(255,255,255,1); border-radius: 50%; border: 4px solid var(--p); display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 900; box-shadow: 0 4px 10px rgba(0,0,0,0.4); }
+
+        /* Joystick */
+        #joy-zone { position: absolute; bottom: 40px; left: 40px; width: 120px; height: 120px; background: rgba(255,255,255,0.1); border-radius: 50%; border: 2px solid rgba(255,255,255,0.2); }
+        #joy-stick { position: absolute; top: 50%; left: 50%; width: 50px; height: 50px; background: #fff; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 5px 20px rgba(0,0,0,0.5); }
+
+        /* Ateş Butonu (Aynı kalsın istedin) */
+        #fire-btn { 
+            position: absolute; bottom: 40px; right: 40px; width: 110px; height: 110px; 
+            background: var(--d); border: 8px solid rgba(255,255,255,0.9); border-radius: 50%; 
+            color: white; display: flex; align-items: center; justify-content: center; 
+            box-shadow: 0 10px 30px rgba(255, 23, 68, 0.6); font-size: 50px;
+        }
+        #fire-btn:active { transform: scale(0.85); background: #e6103b; }
+
+        #crosshair { position: absolute; top: 50%; left: 50%; width: 22px; height: 22px; border: 2px solid rgba(0,255,0,0.8); border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+        
+        /* Yükleniyor Ekranı */
+        #loading { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000; color: #fff; display: flex; justify-content: center; align-items: center; z-index: 100; font-size: 20px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div id="loading">Laboratuvar Yükleniyor...</div>
+
+<div id="hud">
+    <div id="top-btns">
+        <div class="circ-btn" id="l-txt" style="font-size: 14px; font-weight: bold; color: var(--p);">EN</div>
+        <div class="circ-btn" style="font-size: 24px;">⛶</div>
+    </div>
+    <div id="weapon-select">1</div>
+    <div id="joy-zone"><div id="joy-stick"></div></div>
+    <div id="fire-btn" ontouchstart="doFire()">🚀</div> 
+    <div id="crosshair"></div>
+</div>
+
+<script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+</script>
+
+<script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    let scene, camera, renderer, loader, clock;
+    let moveDir = { x: 0, z: 0 };
+    let look = { yaw: 0, pitch: 0 };
+    let weaponMesh, npcBaseMesh;
+    let loadedModels = 0;
+    const totalModels = 2; // silah1, npc
+
+    init();
+
+    function init() {
+        clock = new THREE.Clock();
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xffffff); // Aydınlık laboratuvar
+        
+        camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 1.6, 5);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        document.body.appendChild(renderer.domElement);
+
+        loader = new GLTFLoader();
+
+        scene.add(new THREE.AmbientLight(0xffffff, 1.2));
+        const sun = new THREE.DirectionalLight(0xffffff, 0.5);
+        sun.position.set(5, 10, 5);
+        scene.add(sun);
+
+        scene.add(new THREE.GridHelper(100, 50, 0xdddddd, 0xeeeeee));
+
+        // MODELLERİ YÜKLE
+        loadWeaponModel('silah1.glb');
+        loadNPCModel('npc.glb'); 
+        
+        setupControls();
+        animate();
+    }
+
+    // Silah Modeli Yükleme ve Boyutlandırma
+    function loadWeaponModel(name) {
+        loader.load(name, (gltf) => {
+            weaponMesh = gltf.scene;
+            
+            // --- DÜZENLEME: SİLAH BOYUTU ---
+            // Silahı %50 küçült (Önceki 0.6 veya 1 ise)
+            weaponMesh.scale.set(0.4, 0.4, 0.4); 
+            
+            scene.add(weaponMesh);
+            checkLoading();
+        }, undefined, () => checkLoading());
+    }
+
+    // NPC (Bot) Modeli Yükleme ve Doğma Sistemi
+    function loadNPCModel(name) {
+        loader.load(name, (gltf) => {
+            npcBaseMesh = gltf.scene;
+            checkLoading();
+            spawnNPCs(); // Model yüklenince NPC'leri doğur
+        }, undefined, () => checkLoading());
+    }
+
+    function checkLoading() {
+        loadedModels++;
+        if(loadedModels >= totalModels) {
+            document.getElementById('loading').style.display = 'none';
+        }
+    }
+
+    // NPC Doğma (Spawn) Sistemi
+    function spawnNPCs() {
+        if(!npcBaseMesh) return;
+        
+        // 5 Tane NPC doğur
+        for(let i=0; i<5; i++) { 
+            const npc = npcBaseMesh.clone(); // Modeli klonla
+            
+            // Merkeze çok yakın doğmasınlar, dağılsınlar
+            let px, pz;
+            do {
+                px = Math.random()*80-40; // X koordinatı (-40 ile 40 arası)
+                pz = Math.random()*80-40; // Z koordinatı (-40 ile 40 arası)
+            } while(Math.sqrt(px*px + pz*pz) < 15); // Kameradan 15 birim uzakta doğsunlar
+            
+            npc.position.set(px, 0, pz);
+            scene.add(npc);
+        }
+    }
+
+    function setupControls() {
+        const bound = document.getElementById('joy-zone');
+        const stick = document.getElementById('joy-stick');
+        
+        const handleMove = (e) => {
+            const rect = bound.getBoundingClientRect();
+            const t = e.touches[0];
+            const dx = t.clientX - (rect.left + rect.width/2);
+            const dy = t.clientY - (rect.top + rect.height/2);
+            const dist = Math.min(Math.sqrt(dx*dx + dy*dy), 45);
+            const angle = Math.atan2(dy, dx);
+            
+            moveDir.x = Math.cos(angle) * (dist/45);
+            moveDir.z = Math.sin(angle) * (dist/45);
+            stick.style.transform = `translate(calc(-50% + ${Math.cos(angle)*dist}px), calc(-50% + ${Math.sin(angle)*dist}px))`;
+        };
+
+        bound.addEventListener('touchstart', handleMove);
+        bound.addEventListener('touchmove', handleMove);
+        bound.addEventListener('touchend', () => {
+            moveDir = { x: 0, z: 0 };
+            stick.style.transform = `translate(-50%, -50%)`;
+        });
+
+        // Bakış Kontrolü (Sağ taraf)
+        let lastX, lastY;
+        window.addEventListener('touchmove', e => {
+            const t = e.touches[0];
+            if(t.clientX > window.innerWidth / 2) {
+                if(lastX !== undefined) {
+                    look.yaw -= (t.clientX - lastX) * 0.006;
+                    look.pitch -= (t.clientY - lastY) * 0.006;
+                    look.pitch = Math.max(-1.1, Math.min(1.1, look.pitch));
+                }
+                lastX = t.clientX; lastY = t.clientY;
+            }
+        });
+        window.addEventListener('touchend', () => { lastX = undefined; lastY = undefined; });
+    }
+
+    // Ateş Etme (Sadece geri tepme efekti kalsın istedin)
+    window.doFire = function() {
+        if(!weaponMesh) return;
+        weaponMesh.position.z += 0.15; // Geri tepme
+        setTimeout(() => weaponMesh.position.z -= 0.15, 60); 
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+        
+        // Kamera Bakışı ve Yürüme
+        camera.rotation.set(look.pitch, look.yaw, 0, 'YXZ');
+        
+        const forward = new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion); forward.y = 0; forward.normalize();
+        const right = new THREE.Vector3().crossVectors(camera.up, forward).negate();
+
+        camera.position.addScaledVector(forward, -moveDir.z * 0.13);
+        camera.position.addScaledVector(right, moveDir.x * 0.13);
+
+        // Harita Sınırları
+        camera.position.x = Math.max(-48, Math.min(48, camera.position.x));
+        camera.position.z = Math.max(-48, Math.min(48, camera.position.z));
+
+        // --- DÜZENLEME: SİLAH KONUMU ---
+        // Silahı Kameraya Bağla ve Eli Tutuyormuş Gibi Sabitle
+        if(weaponMesh) {
+            weaponMesh.position.copy(camera.position); weaponMesh.rotation.copy(camera.rotation);
+            // FPS pozisyonu (Öne, aşağıya ve sağa çek)
+            weaponMesh.translateZ(-0.55); // Biraz daha uzakta (önceden -0.6 idi)
+            weaponMesh.translateY(-0.35); // Biraz daha aşağıda (önceden -0.3 idi)
+            weaponMesh.translateX(0.35);  // Biraz daha sağda (önceden 0.3 idi)
+        }
+
+        // NPC AI: Kovalama (Sana doğru yürürler)
+        npcs.forEach(n => {
+            n.mesh.lookAt(camera.position.x, 0, camera.position.z);
+            const dist = n.mesh.position.distanceTo(camera.position);
+            
+            if(dist > 1.8) {
+                const dir = new THREE.Vector3().subVectors(camera.position, n.mesh.position).normalize();
+                n.mesh.position.addScaledVector(dir, n.speed);
+            }
+        });
+
+        renderer.render(scene, camera);
+    }
+
+    window.onresize = () => {
+        camera.aspect = window.innerWidth/window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight);
+    };
+</script>
+</body>
+</html>
